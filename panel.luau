@@ -46,7 +46,7 @@ end
 
 -- ── Helpers ───────────────────────────────────────────────────────────────────
 
-local CACHE_PATH = noctalia.expandPath("~/.cache/immich-wallpaper/wallpaper.jpg")
+local CACHE_DIR = noctalia.expandPath("~/.cache/immich-wallpaper")
 
 local function notifyBar(isLoading)
     if noctalia.state and noctalia.state.set then
@@ -172,15 +172,23 @@ function onChangeImage()
         local downloadUrl = url .. "/assets/" .. assetId
                          .. "/original?apiKey=" .. noctalia.string.urlEncode(apiKey)
 
-        noctalia.download(downloadUrl, CACHE_PATH, function(ok)
+        -- Create the directory just in case
+        noctalia.runAsync("mkdir -p " .. CACHE_DIR)
+        
+        -- Use a unique filename so Noctalia detects a path change and forces a reload
+        local uniquePath = CACHE_DIR .. "/wallpaper_" .. assetId .. ".jpg"
 
+        noctalia.download(downloadUrl, uniquePath, function(ok)
             if ok then
-                -- Step 3: tell Noctalia to reload the (same path, new content)
+                -- Step 3: tell Noctalia to reload
                 if noctalia.setWallpaper then
-                    noctalia.setWallpaper(CACHE_PATH)
+                    noctalia.setWallpaper(uniquePath)
                 else
-                    noctalia.runAsync("noctalia msg wallpaper-set " .. CACHE_PATH)
+                    noctalia.runAsync("noctalia msg wallpaper-set " .. uniquePath)
                 end
+                
+                -- Cleanup old wallpapers to save space
+                noctalia.runAsync("find " .. CACHE_DIR .. " -name 'wallpaper_*.jpg' ! -name 'wallpaper_" .. assetId .. ".jpg' -delete")
             else
                 noctalia.notifyError("Immich Wallpaper", "Image download failed")
             end
@@ -191,8 +199,12 @@ function onChangeImage()
 end
 
 function onOpenImmich()
-    -- Strip /api suffix so we open the web UI, not the API root
-    local url = (noctalia.getConfig("immich_url") or ""):gsub("/api$", ""):gsub("/$", "")
-    if url == "" then url = noctalia.getenv("IMMICH_URL") or "https://demo.immich.app" end
+    local url, _ = resolveConfig()
+    if url == "" then 
+        url = "https://demo.immich.app"
+    else
+        -- Strip /api suffix so we open the web UI, not the API root
+        url = url:gsub("/api$", ""):gsub("/$", "")
+    end
     noctalia.runAsync("xdg-open " .. url)
 end
