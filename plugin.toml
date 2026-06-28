@@ -15,7 +15,7 @@ dependencies = ["immich-wallpaper"]
 key     = "immich_url"
 type    = "string"
 label   = "Immich URL"
-default = "https://your-immich-instance.com"
+default = ""
 
 [[setting]]
 key     = "immich_key"
