@@ -1,0 +1,38 @@
+# Plugin manifest for Noctalia v5
+id           = "silverluke/immich-wallpaper"
+name         = "Immich Wallpaper Rotator"
+version      = "1.0.0"
+min_noctalia = "5.0.0"
+author       = "Luca Argentieri"
+license      = "MIT"
+icon         = "photo"
+description  = "Trigger random wallpapers from your Immich instance and view stats."
+tags         = ["wallpaper", "immich", "media"]
+dependencies = ["immich-wallpaper"]
+
+# ── Plugin-level settings (shared by widget + panel) ─────────────────────────
+[[setting]]
+key     = "immich_url"
+type    = "string"
+label   = "Immich URL"
+default = "https://your-immich-instance.com"
+
+[[setting]]
+key     = "immich_key"
+type    = "string"
+label   = "Immich API Key"
+default = ""
+
+# ── Bar widget ────────────────────────────────────────────────────────────────
+[[widget]]
+id    = "immich-wallpaper-widget"
+entry = "widget.luau"
+
+# ── Pop-up panel ──────────────────────────────────────────────────────────────
+[[panel]]
+id             = "menu"
+entry          = "panel.luau"
+width          = 240
+height         = 160
+placement      = "floating"
+open_near_click = true
