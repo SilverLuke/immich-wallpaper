@@ -59,9 +59,40 @@ programs.noctalia.plugins.immich-wallpaper = {
 
 2. In Noctalia Settings → Plugins, enable **Immich Wallpaper Rotator**.
 
-3. Configure your credentials in Settings → Plugins, or via `~/.config/immich-wallpaper/config`, or via environment variables (`IMMICH_URL` / `IMMICH_API_KEY`).
+## Configuration
 
-4. Drag the **Immich Wallpaper** bar widget onto your status bar.
+The plugin resolves your `IMMICH_URL` and `IMMICH_API_KEY` by checking the following sources in order of priority:
+
+1. **GUI Settings**: *Noctalia Settings → Plugins → Immich Wallpaper Rotator*.
+   *(Note: Leave these blank to allow fallback to secrets/config files!)*
+2. **Environment Variables**: `IMMICH_URL` and `IMMICH_API_KEY`.
+3. **Config File**: A simple `KEY=VALUE` file at `~/.config/immich-wallpaper/config`.
+4. **NixOS/sops-nix Secrets**: Raw files located at `/run/secrets/immich-url` and `/run/secrets/immich-api-key`.
+
+### Recommended NixOS Setup (with sops-nix)
+
+If you use `sops-nix`, do not hardcode your credentials in `programs.noctalia.plugins.immich-wallpaper.url`. Instead, pass the secrets directly to `/run/secrets`:
+
+```nix
+# In your NixOS configuration (e.g. hosts/my-machine/configuration.nix)
+sops.secrets = {
+  immich-url = { owner = "luca"; };
+  immich-api-key = { owner = "luca"; };
+};
+
+# In your Home Manager configuration
+programs.noctalia.plugins.immich-wallpaper.enable = true;
+```
+
+With this setup, the plugin will automatically read the URL and API key securely on the fly.
+
+## Usage
+
+1. Open **Noctalia Settings → Desktop** (or Lockscreen) to manage your widgets.
+2. Drag the **Immich Wallpaper** bar widget onto your status bar.
+3. Click the icon to open the popup panel.
+4. Click **Change Image** to fetch and apply a random wallpaper from your Immich server.
+5. Click **Open Immich** to launch the web interface in your default browser.
 
 ## How it works
 
