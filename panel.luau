@@ -85,14 +85,23 @@ function onChangeImage()
     notifyBar(true)
     render()
 
-    -- noctalia.runAsync(cmd, cb) runs a shell command and delivers the result
-    noctalia.runAsync("immich-wallpaper", function(result)
+    noctalia.runAsync("/etc/profiles/per-user/" .. (noctalia.getenv("USER") or noctalia.getenv("LOGNAME") or "luca") .. "/bin/immich-wallpaper", function(result)
         loading = false
         notifyBar(false)
-        render()
-        if result.exitCode ~= 0 then
-            noctalia.notify("Immich Wallpaper", "Script failed (exit " .. tostring(result.exitCode) .. ")")
+
+        if result.exitCode == 0 then
+            -- Re-apply the wallpaper path so Noctalia reloads the (now-updated) file
+            local wallpaperPath = (noctalia.getenv("HOME") or "") .. "/.cache/immich-wallpaper/wallpaper.jpg"
+            if noctalia.setWallpaper then
+                noctalia.setWallpaper(wallpaperPath)
+            else
+                noctalia.runAsync("noctalia msg wallpaper-set " .. wallpaperPath)
+            end
+        else
+            noctalia.notify("Immich Wallpaper", "Script failed (exit " .. tostring(result.exitCode) .. ")\n" .. (result.stderr or ""))
         end
+
+        render()
     end)
 end
 
