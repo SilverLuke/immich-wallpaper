@@ -1,23 +1,69 @@
 -- panel.luau – Noctalia v5 popup panel for Immich Wallpaper Rotator
--- Opened/closed by the bar widget. Contains "Change Image" and "Open Immich" actions.
+-- Implements full Immich API integration natively – no external script needed.
 
-local immichUrl = ""
-local loading   = false
+local loading = false
 
--- ── Helpers ──────────────────────────────────────────────────────────────────
+-- ── Config resolution (priority order) ───────────────────────────────────────
+-- 1. Plugin GUI settings  (Settings → Plugins)
+-- 2. Environment variables (IMMICH_URL / IMMICH_API_KEY)
+-- 3. Config file           (~/.config/immich-wallpaper/config, KEY='VALUE' pairs)
+-- 4. SOPS / agenix secrets (/run/secrets/immich-{url,api-key})
+
+local function resolveConfig()
+    local url = noctalia.getConfig("immich_url") or ""
+    local key = noctalia.getConfig("immich_key") or ""
+
+    if url == "" then url = noctalia.getenv("IMMICH_URL") or "" end
+    if key == "" then key = noctalia.getenv("IMMICH_API_KEY") or "" end
+
+    if url == "" or key == "" then
+        local cfgFile = noctalia.expandPath("~/.config/immich-wallpaper/config")
+        local content = noctalia.readFile(cfgFile)
+        if content then
+            for line in content:gmatch("[^\r\n]+") do
+                local k, v = line:match("^([%w_]+)=['\"]?([^'\"]*)['\"]?$")
+                if k == "IMMICH_URL"     and url == "" then url = v or "" end
+                if k == "IMMICH_API_KEY" and key == "" then key = v or "" end
+            end
+        end
+    end
+
+    if url == "" then
+        local s = noctalia.readFile("/run/secrets/immich-url")
+        if s then url = s:gsub("%s+$", "") end
+    end
+    if key == "" then
+        local s = noctalia.readFile("/run/secrets/immich-api-key")
+        if s then key = s:gsub("%s+$", "") end
+    end
+
+    -- Normalise: strip trailing slash, ensure /api suffix
+    url = url:gsub("/$", "")
+    if url ~= "" and not url:match("/api$") then url = url .. "/api" end
+
+    return url, key
+end
+
+-- ── Helpers ───────────────────────────────────────────────────────────────────
+
+local CACHE_PATH = noctalia.expandPath("~/.cache/immich-wallpaper/wallpaper.jpg")
 
 local function notifyBar(isLoading)
-    -- Shared state channel: bar widget watches "loading" via noctalia.state.watch
     if noctalia.state and noctalia.state.set then
         noctalia.state.set("loading", isLoading)
     end
+end
+
+local function setLoading(state)
+    loading = state
+    notifyBar(state)
 end
 
 local function render()
     panel.render(
         ui.column({ gap = 12, padding = 16 }, {
 
-            -- Header row ─────────────────────────────────────────────────────
+            -- Header ──────────────────────────────────────────────────────────
             ui.row({ align = "center", justify = "space_between" }, {
                 ui.row({ align = "center", gap = 8 }, {
                     ui.glyph({ name = "photo", size = 18, color = "primary" }),
@@ -37,10 +83,8 @@ local function render()
 
             ui.separator({}),
 
-            -- Action buttons ─────────────────────────────────────────────────
+            -- Actions ─────────────────────────────────────────────────────────
             ui.column({ gap = 8 }, {
-
-                -- Change Image
                 ui.button({
                     text    = loading and "Fetching…" or "Change Image",
                     glyph   = loading and "loader-2" or "refresh",
@@ -48,8 +92,6 @@ local function render()
                     enabled = not loading,
                     onClick = "onChangeImage",
                 }),
-
-                -- Open Immich in browser
                 ui.button({
                     text    = "Open Immich",
                     glyph   = "external-link",
@@ -61,11 +103,10 @@ local function render()
     )
 end
 
--- ── Entry point ───────────────────────────────────────────────────────────────
+-- ── Entry points ──────────────────────────────────────────────────────────────
 
 function onOpen(context)
-    immichUrl = noctalia.getConfig("immich_url") or ""
-    loading   = false
+    loading = false
     render()
 end
 
@@ -81,31 +122,77 @@ end
 
 function onChangeImage()
     if loading then return end
-    loading = true
-    notifyBar(true)
+
+    local url, apiKey = resolveConfig()
+
+    if url == "" or apiKey == "" then
+        noctalia.notifyError(
+            "Immich Wallpaper",
+            "URL or API key is not configured.\n" ..
+            "Set them in Settings → Plugins, or in ~/.config/immich-wallpaper/config"
+        )
+        return
+    end
+
+    setLoading(true)
     render()
 
-    noctalia.runAsync("/etc/profiles/per-user/" .. (noctalia.getenv("USER") or noctalia.getenv("LOGNAME") or "luca") .. "/bin/immich-wallpaper", function(result)
-        loading = false
-        notifyBar(false)
+    -- Step 1: pick a random asset ─────────────────────────────────────────────
+    noctalia.http({
+        url     = url .. "/search/random",
+        method  = "POST",
+        body    = '{"size":1,"type":"IMAGE"}',
+        headers = {
+            "Accept: application/json",
+            "Content-Type: application/json",
+            "x-api-key: " .. apiKey,
+        },
+    }, function(resp)
 
-        if result.exitCode == 0 then
-            -- Re-apply the wallpaper path so Noctalia reloads the (now-updated) file
-            local wallpaperPath = (noctalia.getenv("HOME") or "") .. "/.cache/immich-wallpaper/wallpaper.jpg"
-            if noctalia.setWallpaper then
-                noctalia.setWallpaper(wallpaperPath)
-            else
-                noctalia.runAsync("noctalia msg wallpaper-set " .. wallpaperPath)
-            end
-        else
-            noctalia.notify("Immich Wallpaper", "Script failed (exit " .. tostring(result.exitCode) .. ")\n" .. (result.stderr or ""))
+        if not resp.ok then
+            noctalia.notifyError("Immich Wallpaper", "Search failed: HTTP " .. tostring(resp.status))
+            setLoading(false); render(); return
         end
 
-        render()
+        local data, decodeErr = noctalia.json.decode(resp.body)
+        if not data or type(data) ~= "table" or #data == 0 then
+            noctalia.notifyError("Immich Wallpaper",
+                "No images returned" .. (decodeErr and (": " .. decodeErr) or ""))
+            setLoading(false); render(); return
+        end
+
+        local assetId = data[1].id
+        if not assetId then
+            noctalia.notifyError("Immich Wallpaper", "Invalid asset data from Immich")
+            setLoading(false); render(); return
+        end
+
+        -- Step 2: download the original image ─────────────────────────────────
+        -- Use ?apiKey= query param since noctalia.download doesn't support headers
+        local downloadUrl = url .. "/assets/" .. assetId
+                         .. "/original?apiKey=" .. noctalia.string.urlEncode(apiKey)
+
+        noctalia.download(downloadUrl, CACHE_PATH, function(ok)
+
+            if ok then
+                -- Step 3: tell Noctalia to reload the (same path, new content)
+                if noctalia.setWallpaper then
+                    noctalia.setWallpaper(CACHE_PATH)
+                else
+                    noctalia.runAsync("noctalia msg wallpaper-set " .. CACHE_PATH)
+                end
+            else
+                noctalia.notifyError("Immich Wallpaper", "Image download failed")
+            end
+
+            setLoading(false); render()
+        end)
     end)
 end
 
 function onOpenImmich()
-    local url = immichUrl ~= "" and immichUrl or "https://demo.immich.app"
+    -- Strip /api suffix so we open the web UI, not the API root
+    local url = (noctalia.getConfig("immich_url") or ""):gsub("/api$", ""):gsub("/$", "")
+    if url == "" then url = noctalia.getenv("IMMICH_URL") or "https://demo.immich.app" end
     noctalia.runAsync("xdg-open " .. url)
 end
