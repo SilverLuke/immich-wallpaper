@@ -2,6 +2,8 @@
 -- Implements full Immich API integration natively – no external script needed.
 
 local loading = false
+local currentAssetId = nil
+local currentMetadata = nil
 
 -- ── Config resolution (priority order) ───────────────────────────────────────
 -- 1. Plugin GUI settings  (Settings → Plugins)
@@ -60,53 +62,118 @@ local function setLoading(state)
 end
 
 local function render()
-    panel.render(
-        ui.column({ gap = 12, padding = 16 }, {
+    local children = {}
 
-            -- Header ──────────────────────────────────────────────────────────
-            ui.row({ align = "center", justify = "space_between" }, {
-                ui.row({ align = "center", gap = 8 }, {
-                    ui.glyph({ name = "photo", size = 18, color = "primary" }),
-                    ui.label({
-                        text       = "Immich Wallpaper",
-                        fontSize   = 14,
-                        fontWeight = "bold",
-                        color      = "on_surface",
-                    }),
-                }),
-                ui.button({
-                    glyph   = "x",
-                    variant = "ghost",
-                    onClick = "onCloseClicked",
-                }),
+    -- Header
+    table.insert(children, ui.row({ align = "center", justify = "space_between" }, {
+        ui.row({ align = "center", gap = 8 }, {
+            ui.glyph({ name = "photo", size = 18, color = "primary" }),
+            ui.label({
+                text       = "Immich Wallpaper",
+                fontSize   = 14,
+                fontWeight = "bold",
+                color      = "on_surface",
             }),
+        }),
+        ui.button({
+            glyph   = "x",
+            variant = "ghost",
+            onClick = "onCloseClicked",
+        }),
+    }))
 
-            ui.separator({}),
+    table.insert(children, ui.separator({}))
 
-            -- Actions ─────────────────────────────────────────────────────────
-            ui.column({ gap = 8 }, {
-                ui.button({
-                    text    = loading and "Fetching…" or "Change Image",
-                    glyph   = loading and "loader-2" or "refresh",
-                    variant = "primary",
-                    enabled = not loading,
-                    onClick = "onChangeImage",
-                }),
-                ui.button({
-                    text    = "Open Immich",
-                    glyph   = "external-link",
-                    variant = "outline",
-                    onClick = "onOpenImmich",
-                }),
-            }),
-        })
-    )
+    local bodyRow = {}
+
+    -- Left Column: Actions
+    table.insert(bodyRow, ui.column({ gap = 8 }, {
+        ui.button({
+            text    = loading and "Fetching…" or "Change Image",
+            glyph   = loading and "loader-2" or "refresh",
+            variant = "primary",
+            enabled = not loading,
+            onClick = "onChangeImage",
+        }),
+        ui.button({
+            text    = "Open Immich",
+            glyph   = "external-link",
+            variant = "outline",
+            onClick = "onOpenImmich",
+        }),
+    }))
+
+    -- Right Column: Metadata
+    if currentMetadata then
+        local metaList = {}
+        
+        -- Title
+        table.insert(metaList, ui.label({
+            text       = "PHOTO INFO",
+            fontSize   = 10,
+            fontWeight = "bold",
+            color      = "primary",
+        }))
+
+        -- Date
+        if currentMetadata.fileCreatedAt then
+            local dateStr = currentMetadata.fileCreatedAt:match("^(%d+%-%d+%-%d+)")
+            if dateStr then
+                table.insert(metaList, ui.row({ align = "center", gap = 8 }, {
+                    ui.glyph({ name = "calendar", size = 14, color = "on_surface_variant" }),
+                    ui.label({ text = dateStr, fontSize = 12, color = "on_surface" })
+                }))
+            end
+        end
+
+        local exif = currentMetadata.exifInfo
+        if exif then
+            -- Location
+            local loc = {}
+            if exif.city and exif.city ~= "" then table.insert(loc, exif.city) end
+            if exif.country and exif.country ~= "" then table.insert(loc, exif.country) end
+            if #loc > 0 then
+                table.insert(metaList, ui.row({ align = "center", gap = 8 }, {
+                    ui.glyph({ name = "map-pin", size = 14, color = "on_surface_variant" }),
+                    ui.label({ text = table.concat(loc, ", "), fontSize = 12, color = "on_surface" })
+                }))
+            end
+
+            -- Camera
+            local cam = {}
+            if exif.make and exif.make ~= "" then table.insert(cam, exif.make) end
+            if exif.model and exif.model ~= "" then table.insert(cam, exif.model) end
+            if #cam > 0 then
+                table.insert(metaList, ui.row({ align = "center", gap = 8 }, {
+                    ui.glyph({ name = "camera", size = 14, color = "on_surface_variant" }),
+                    ui.label({ text = table.concat(cam, " "), fontSize = 12, color = "on_surface" })
+                }))
+            end
+        end
+
+        if #metaList > 1 then
+            table.insert(bodyRow, ui.column({ gap = 6 }, metaList))
+        end
+    end
+
+    table.insert(children, ui.row({ gap = 24, align = "start" }, bodyRow))
+
+    panel.render(ui.column({ gap = 12, padding = 16 }, children))
 end
 
 -- ── Entry points ──────────────────────────────────────────────────────────────
 
 function onOpen(context)
     loading = false
+
+    if not currentMetadata then
+        local metaStr = noctalia.readFile(CACHE_DIR .. "/metadata.json")
+        if metaStr and metaStr ~= "" then
+            local ok, parsed = pcall(noctalia.json.decode, metaStr)
+            if ok and parsed then currentMetadata = parsed end
+        end
+    end
+
     render()
 end
 
@@ -167,6 +234,16 @@ function onChangeImage()
             setLoading(false); render(); return
         end
 
+        currentAssetId = assetId
+        currentMetadata = data[1]
+
+        -- Save metadata to cache safely
+        local metaJson = noctalia.json.encode(data[1])
+        if metaJson then
+            local escapedJson = metaJson:gsub("'", "'\\''")
+            noctalia.runAsync("echo '" .. escapedJson .. "' > " .. CACHE_DIR .. "/metadata.json")
+        end
+
         -- Step 2: download the original image ─────────────────────────────────
         -- Use ?apiKey= query param since noctalia.download doesn't support headers
         local downloadUrl = url .. "/assets/" .. assetId
@@ -180,12 +257,20 @@ function onChangeImage()
 
         noctalia.download(downloadUrl, uniquePath, function(ok)
             if ok then
-                -- Step 3: tell Noctalia to reload
-                if noctalia.setWallpaper then
-                    noctalia.setWallpaper(uniquePath)
-                else
-                    noctalia.runAsync("noctalia msg wallpaper-set " .. uniquePath)
-                end
+                -- Read the mode from the plugin config
+                local mode = noctalia.getConfig("immich_wallpaper_mode")
+                if not mode or mode == "" then mode = "crop" end
+
+                -- Ensure the global setting matches our plugin preference
+                setWallpaperMode(mode)
+                
+                -- Wait a tiny bit for bash to finish writing the file, then set wallpaper
+                noctalia.runAsync(string.format([[bash -c '
+                    LOG="/tmp/immich-wallpaper.log"
+                    echo "[$(date)] panel.luau fetched new image %s, setting mode %s" >> "$LOG"
+                    noctalia msg config-reload
+                    noctalia msg wallpaper-set %s
+                ']], uniquePath, mode, uniquePath))
                 
                 -- Cleanup old wallpapers to save space
                 noctalia.runAsync("find " .. CACHE_DIR .. " -name 'wallpaper_*.jpg' ! -name 'wallpaper_" .. assetId .. ".jpg' -delete")
@@ -206,5 +291,38 @@ function onOpenImmich()
         -- Strip /api suffix so we open the web UI, not the API root
         url = url:gsub("/api$", ""):gsub("/$", "")
     end
-    noctalia.runAsync("xdg-open " .. url)
+
+    if currentAssetId then
+        noctalia.runAsync("xdg-open " .. url .. "/photos/" .. currentAssetId)
+    else
+        -- Fallback: Use shell to find the cached wallpaper since io.popen might be sandboxed
+        local cmd = string.format(
+            "bash -c 'f=$(ls %s/wallpaper_*.jpg 2>/dev/null | head -n 1); if [ -n \"$f\" ]; then id=$(basename \"$f\" | sed -E \"s/wallpaper_(.*)\\.jpg/\\1/\"); xdg-open \"%s/photos/$id\"; else xdg-open \"%s\"; fi'",
+            CACHE_DIR, url, url
+        )
+        noctalia.runAsync(cmd)
+    end
+end
+
+-- ── Wallpaper Mode callbacks ──────────────────────────────────────────────────
+
+function setWallpaperMode(mode)
+    local configPath = noctalia.expandPath("~/.config/noctalia/settings.toml")
+    local content = noctalia.readFile(configPath)
+    if not content then content = "" end
+
+    local globalMode = content:match("\n?fill_mode%s*=%s*\"([^\"]+)\"")
+    if globalMode ~= mode then
+        local hasWallpaperSection = content:match("%[wallpaper%]")
+        if hasWallpaperSection then
+            if globalMode then
+                content = content:gsub("(\n?fill_mode%s*=[^\n]*)", "\nfill_mode = \"" .. mode .. "\"")
+            else
+                content = content:gsub("(%[wallpaper%])", "%1\nfill_mode = \"" .. mode .. "\"")
+            end
+        else
+            content = content .. "\n\n[wallpaper]\nfill_mode = \"" .. mode .. "\"\n"
+        end
+        noctalia.writeFile(configPath, content)
+    end
 end
