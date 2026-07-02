@@ -30,7 +30,11 @@ options = ["crop", "fit", "stretch", "center"]
 label   = "Wallpaper Mode"
 default = "crop"
 
-
+[[setting]]
+key     = "immich_interval_minutes"
+type    = "string"
+label   = "Change Interval (minutes)"
+default = "0"
 
 # ── Bar widget ────────────────────────────────────────────────────────────────
 [[widget]]

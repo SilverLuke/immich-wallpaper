@@ -5,6 +5,127 @@ local loading = false
 local PANEL_ID = "silverluke/immich-wallpaper:menu"
 
 local lastWallpaperMode = nil
+local lastWallpaperChangeTime = 0
+
+-- ── Config resolution ────────────────────────────────────────────────────────
+local function resolveConfig()
+    local url = noctalia.getConfig("immich_url") or ""
+    local key = noctalia.getConfig("immich_key") or ""
+
+    if url == "" then url = noctalia.getenv("IMMICH_URL") or "" end
+    if key == "" then key = noctalia.getenv("IMMICH_API_KEY") or "" end
+
+    if url == "" or key == "" then
+        local cfgFile = noctalia.expandPath("~/.config/immich-wallpaper/config")
+        local content = noctalia.readFile(cfgFile)
+        if content then
+            for line in content:gmatch("[^\r\n]+") do
+                local k, v = line:match("^([%w_]+)=['\"]?([^'\"]*)['\"]?$")
+                if k == "IMMICH_URL"     and url == "" then url = v or "" end
+                if k == "IMMICH_API_KEY" and key == "" then key = v or "" end
+            end
+        end
+    end
+
+    if url == "" then
+        local s = noctalia.readFile("/run/secrets/immich-url")
+        if s then url = s:gsub("%s+$", "") end
+    end
+    if key == "" then
+        local s = noctalia.readFile("/run/secrets/immich-api-key")
+        if s then key = s:gsub("%s+$", "") end
+    end
+
+    url = url:gsub("/$", "")
+    if url ~= "" and not url:match("/api$") then url = url .. "/api" end
+
+    return url, key
+end
+
+local CACHE_DIR = noctalia.expandPath("~/.cache/immich-wallpaper")
+
+local function applyLoadingState(value)
+    loading = (value == true or value == "true")
+    if loading then
+        barWidget.setGlyph("loader-2")
+        barWidget.setColor("primary")
+        barWidget.setTooltip("Fetching new wallpaper…")
+    else
+        barWidget.setGlyph("photo")
+        barWidget.setColor("on_surface")
+        barWidget.setTooltip("Immich Wallpaper Rotator")
+    end
+end
+
+local function fetchNewImage()
+    if loading then return end
+
+    local url, apiKey = resolveConfig()
+    if url == "" or apiKey == "" then return end
+
+    if noctalia.state and noctalia.state.set then
+        noctalia.state.set("loading", true)
+    else
+        applyLoadingState(true)
+    end
+
+    noctalia.http({
+        url     = url .. "/search/random",
+        method  = "POST",
+        body    = '{"size":1,"type":"IMAGE"}',
+        headers = {
+            "Accept: application/json",
+            "Content-Type: application/json",
+            "x-api-key: " .. apiKey,
+        },
+    }, function(resp)
+        if not resp.ok then
+            if noctalia.state and noctalia.state.set then noctalia.state.set("loading", false) else applyLoadingState(false) end
+            return
+        end
+
+        local data, _ = noctalia.json.decode(resp.body)
+        if not data or type(data) ~= "table" or #data == 0 then
+            if noctalia.state and noctalia.state.set then noctalia.state.set("loading", false) else applyLoadingState(false) end
+            return
+        end
+
+        local assetId = data[1].id
+        if not assetId then
+            if noctalia.state and noctalia.state.set then noctalia.state.set("loading", false) else applyLoadingState(false) end
+            return
+        end
+
+        local metaJson = noctalia.json.encode(data[1])
+        if metaJson then
+            local escapedJson = metaJson:gsub("'", "'\\''")
+            noctalia.runAsync("echo '" .. escapedJson .. "' > " .. CACHE_DIR .. "/metadata.json")
+        end
+
+        local downloadUrl = url .. "/assets/" .. assetId
+                         .. "/original?apiKey=" .. noctalia.string.urlEncode(apiKey)
+
+        noctalia.runAsync("mkdir -p " .. CACHE_DIR)
+        
+        local uniquePath = CACHE_DIR .. "/wallpaper_" .. assetId .. ".jpg"
+
+        noctalia.download(downloadUrl, uniquePath, function(ok)
+            if ok then
+                local mode = noctalia.getConfig("immich_wallpaper_mode")
+                if not mode or mode == "" then mode = "crop" end
+
+                noctalia.runAsync(string.format([[bash -c '
+                    noctalia msg config-reload
+                    noctalia msg wallpaper-set %s
+                ']], uniquePath, mode, uniquePath))
+                
+                noctalia.runAsync("find " .. CACHE_DIR .. " -name 'wallpaper_*.jpg' ! -name 'wallpaper_" .. assetId .. ".jpg' -delete")
+            end
+
+            if noctalia.state and noctalia.state.set then noctalia.state.set("loading", false) else applyLoadingState(false) end
+        end)
+    end)
+end
 
 -- ── Initialise ───────────────────────────────────────────────────────────────
 function update()
@@ -55,19 +176,20 @@ function update()
             ']], cacheDir))
         end
     end
-end
 
--- ── Loading state ─────────────────────────────────────────────────────────────
-local function applyLoadingState(value)
-    loading = (value == true or value == "true")
-    if loading then
-        barWidget.setGlyph("loader-2")
-        barWidget.setColor("primary")
-        barWidget.setTooltip("Fetching new wallpaper…")
+    -- Check interval for automatic image changing
+    local intervalStr = noctalia.getConfig("immich_interval_minutes")
+    local intervalMins = tonumber(intervalStr) or 0
+    if intervalMins > 0 then
+        local now = os.time()
+        if lastWallpaperChangeTime == 0 then
+            lastWallpaperChangeTime = now
+        elseif now - lastWallpaperChangeTime >= intervalMins * 60 then
+            lastWallpaperChangeTime = now
+            fetchNewImage()
+        end
     else
-        barWidget.setGlyph("photo")
-        barWidget.setColor("on_surface")
-        barWidget.setTooltip("Immich Wallpaper Rotator")
+        lastWallpaperChangeTime = 0
     end
 end
 
