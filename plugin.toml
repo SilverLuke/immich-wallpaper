@@ -8,7 +8,7 @@ license      = "MIT"
 icon         = "photo"
 description  = "Trigger random wallpapers from your Immich instance and view stats."
 tags         = ["wallpaper", "immich", "media"]
-dependencies = ["immich-wallpaper"]
+
 
 # ── Plugin-level settings (shared by widget + panel) ─────────────────────────
 [[setting]]
