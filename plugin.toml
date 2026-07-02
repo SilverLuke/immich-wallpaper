@@ -31,10 +31,17 @@ label   = "Wallpaper Mode"
 default = "crop"
 
 [[setting]]
-key     = "immich_interval_minutes"
-type    = "string"
-label   = "Change Interval (minutes)"
-default = "0"
+key     = "immich_rotation_trigger"
+type    = "enum"
+options = ["manual", "startup", "hourly", "daily"]
+label   = "Rotation Trigger"
+default = "manual"
+
+[[setting]]
+key     = "immich_rotate_on_lock"
+type    = "boolean"
+label   = "Rotate on Lock/Unlock"
+default = false
 
 # ── Bar widget ────────────────────────────────────────────────────────────────
 [[widget]]

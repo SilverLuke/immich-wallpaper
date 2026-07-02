@@ -6,7 +6,6 @@ local PANEL_ID = "silverluke/immich-wallpaper:menu"
 
 local lastWallpaperMode = nil
 local lastWallpaperChangeTime = 0
-local lastIntervalStr = nil
 
 -- ── Config resolution ────────────────────────────────────────────────────────
 local function resolveConfig()
@@ -44,6 +43,12 @@ local function resolveConfig()
 end
 
 local CACHE_DIR = noctalia.expandPath("~/.cache/immich-wallpaper")
+
+local function isPaused()
+    local stateFile = CACHE_DIR .. "/pause_state"
+    local content = noctalia.readFile(stateFile)
+    return content and content:match("true") ~= nil
+end
 
 local function applyLoadingState(value)
     loading = (value == true or value == "true")
@@ -178,29 +183,26 @@ function update()
         end
     end
 
-    -- Check interval for automatic image changing
-    local intervalStr = noctalia.getConfig("immich_interval_minutes")
-    
-    if intervalStr ~= lastIntervalStr then
-        lastIntervalStr = intervalStr
-        local num = tonumber(intervalStr)
-        
-        if intervalStr ~= "0" and intervalStr ~= "" then
-            if not num or num <= 0 or math.floor(num) ~= num then
-                noctalia.notifyError("Immich Wallpaper", "Invalid interval '" .. tostring(intervalStr) .. "'. It must be a positive integer (e.g. 5, 10, 60).")
+    -- Check trigger for automatic image changing
+    local trigger = noctalia.getConfig("immich_rotation_trigger") or "manual"
+
+    if trigger == "startup" then
+        if lastWallpaperChangeTime == 0 then
+            lastWallpaperChangeTime = os.time()
+            if not isPaused() then
+                fetchNewImage()
             end
         end
-    end
-
-    local intervalMins = tonumber(intervalStr)
-    -- only process if it's a valid positive integer
-    if intervalMins and intervalMins > 0 and math.floor(intervalMins) == intervalMins then
+    elseif trigger == "hourly" or trigger == "daily" then
+        local intervalSeconds = (trigger == "hourly") and 3600 or 86400
         local now = os.time()
         if lastWallpaperChangeTime == 0 then
             lastWallpaperChangeTime = now
-        elseif now - lastWallpaperChangeTime >= intervalMins * 60 then
+        elseif now - lastWallpaperChangeTime >= intervalSeconds then
             lastWallpaperChangeTime = now
-            fetchNewImage()
+            if not isPaused() then
+                fetchNewImage()
+            end
         end
     else
         lastWallpaperChangeTime = 0

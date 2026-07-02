@@ -50,6 +50,17 @@ end
 
 local CACHE_DIR = noctalia.expandPath("~/.cache/immich-wallpaper")
 
+local function isPaused()
+    local stateFile = CACHE_DIR .. "/pause_state"
+    local content = noctalia.readFile(stateFile)
+    return content and content:match("true") ~= nil
+end
+
+local function setPaused(paused)
+    local stateFile = CACHE_DIR .. "/pause_state"
+    noctalia.writeFile(stateFile, tostring(paused))
+end
+
 local function notifyBar(isLoading)
     if noctalia.state and noctalia.state.set then
         noctalia.state.set("loading", isLoading)
@@ -87,21 +98,45 @@ local function render()
     local bodyRow = {}
 
     -- Left Column: Actions
-    table.insert(bodyRow, ui.column({ gap = 8 }, {
+    local actionButtons = {
         ui.button({
             text    = loading and "Fetching…" or "Change Image",
             glyph   = loading and "loader-2" or "refresh",
             variant = "primary",
             enabled = not loading,
             onClick = "onChangeImage",
-        }),
-        ui.button({
-            text    = "Open Immich",
-            glyph   = "external-link",
+        })
+    }
+
+    local trigger = noctalia.getConfig("immich_rotation_trigger") or "manual"
+    if trigger ~= "manual" then
+        local paused = isPaused()
+        table.insert(actionButtons, ui.button({
+            text    = paused and "Resume Auto" or "Pause Auto",
+            glyph   = paused and "play" or "pause",
             variant = "outline",
-            onClick = "onOpenImmich",
-        }),
+            onClick = "onTogglePause",
+        }))
+    end
+
+    if currentAssetId then
+        local isFav = currentMetadata and currentMetadata.isFavorite
+        table.insert(actionButtons, ui.button({
+            text    = isFav and "Favorited" or "Favorite",
+            glyph   = "heart",
+            variant = isFav and "primary" or "outline",
+            onClick = "onToggleFavorite",
+        }))
+    end
+
+    table.insert(actionButtons, ui.button({
+        text    = "Open Immich",
+        glyph   = "external-link",
+        variant = "outline",
+        onClick = "onOpenImmich",
     }))
+
+    table.insert(bodyRow, ui.column({ gap = 8 }, actionButtons))
 
     -- Right Column: Metadata
     if currentMetadata then
@@ -185,6 +220,49 @@ end
 
 function onCloseClicked()
     panel.close()
+end
+
+function onTogglePause()
+    setPaused(not isPaused())
+    render()
+end
+
+function onToggleFavorite()
+    if not currentAssetId then return end
+    
+    local url, apiKey = resolveConfig()
+    if url == "" or apiKey == "" then return end
+
+    local isFav = currentMetadata and currentMetadata.isFavorite
+    local newState = not isFav
+
+    -- Optimistic update
+    if currentMetadata then currentMetadata.isFavorite = newState end
+    render()
+
+    noctalia.http({
+        url     = url .. "/assets/" .. currentAssetId,
+        method  = "PUT",
+        body    = noctalia.json.encode({ isFavorite = newState }),
+        headers = {
+            "Accept: application/json",
+            "Content-Type: application/json",
+            "x-api-key: " .. apiKey,
+        },
+    }, function(resp)
+        if not resp.ok then
+            -- Revert
+            if currentMetadata then currentMetadata.isFavorite = not newState end
+            noctalia.notifyError("Immich Wallpaper", "Failed to favorite image")
+            render()
+        else
+            -- update cache
+            local metaJson = noctalia.json.encode(currentMetadata)
+            if metaJson then
+                noctalia.writeFile(CACHE_DIR .. "/metadata.json", metaJson)
+            end
+        end
+    end)
 end
 
 function onChangeImage()
