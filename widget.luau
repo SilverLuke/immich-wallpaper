@@ -6,6 +6,7 @@ local PANEL_ID = "silverluke/immich-wallpaper:menu"
 
 local lastWallpaperMode = nil
 local lastWallpaperChangeTime = 0
+local lastIntervalStr = nil
 
 -- ── Config resolution ────────────────────────────────────────────────────────
 local function resolveConfig()
@@ -179,8 +180,21 @@ function update()
 
     -- Check interval for automatic image changing
     local intervalStr = noctalia.getConfig("immich_interval_minutes")
-    local intervalMins = tonumber(intervalStr) or 0
-    if intervalMins > 0 then
+    
+    if intervalStr ~= lastIntervalStr then
+        lastIntervalStr = intervalStr
+        local num = tonumber(intervalStr)
+        
+        if intervalStr ~= "0" and intervalStr ~= "" then
+            if not num or num <= 0 or math.floor(num) ~= num then
+                noctalia.notifyError("Immich Wallpaper", "Invalid interval '" .. tostring(intervalStr) .. "'. It must be a positive integer (e.g. 5, 10, 60).")
+            end
+        end
+    end
+
+    local intervalMins = tonumber(intervalStr)
+    -- only process if it's a valid positive integer
+    if intervalMins and intervalMins > 0 and math.floor(intervalMins) == intervalMins then
         local now = os.time()
         if lastWallpaperChangeTime == 0 then
             lastWallpaperChangeTime = now
