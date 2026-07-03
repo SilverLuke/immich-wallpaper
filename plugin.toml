@@ -53,5 +53,5 @@ entry = "widget.luau"
 id             = "menu"
 entry          = "panel.luau"
 width          = 420
-height         = 220
+height         = 320
 placement      = "right"
