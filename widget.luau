@@ -207,6 +207,39 @@ function update()
     else
         lastWallpaperChangeTime = 0
     end
+
+    -- Check lock/unlock triggers
+    local rotateOnLockStr = noctalia.getConfig("immich_rotate_on_lock")
+    local rotateOnLock = (rotateOnLockStr == "true" or rotateOnLockStr == true)
+
+    if rotateOnLock then
+        local pidStr = noctalia.readFile(CACHE_DIR .. "/unlock_listener.pid")
+        if not pidStr or pidStr == "" then
+            noctalia.runAsync(string.format([[bash -c '
+                dbus-monitor --session "type='\''signal'\'',interface='\''org.freedesktop.ScreenSaver'\'',member='\''ActiveChanged'\''" | while read -r line; do
+                    if echo "$line" | grep -q "boolean false"; then
+                        touch %s/unlock_flag
+                    fi
+                done &
+                echo $! > %s/unlock_listener.pid
+            ']], CACHE_DIR, CACHE_DIR))
+        end
+        
+        local flagContent = noctalia.readFile(CACHE_DIR .. "/unlock_flag")
+        if flagContent then
+            noctalia.runAsync("rm -f " .. CACHE_DIR .. "/unlock_flag")
+            if not isPaused() then
+                -- reset timer so we don't fetch twice if hourly is about to trigger
+                lastWallpaperChangeTime = os.time()
+                fetchNewImage()
+            end
+        end
+    else
+        local pidStr = noctalia.readFile(CACHE_DIR .. "/unlock_listener.pid")
+        if pidStr and pidStr ~= "" then
+            noctalia.runAsync("kill " .. pidStr .. " 2>/dev/null; rm -f " .. CACHE_DIR .. "/unlock_listener.pid")
+        end
+    end
 end
 
 -- Watch shared state safely (noctalia.state may not exist in all alpha builds)
