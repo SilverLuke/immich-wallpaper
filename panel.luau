@@ -205,7 +205,10 @@ function onOpen(context)
         local metaStr = noctalia.readFile(CACHE_DIR .. "/metadata.json")
         if metaStr and metaStr ~= "" then
             local ok, parsed = pcall(noctalia.json.decode, metaStr)
-            if ok and parsed then currentMetadata = parsed end
+            if ok and parsed then 
+                currentMetadata = parsed 
+                currentAssetId = parsed.id
+            end
         end
     end
 
