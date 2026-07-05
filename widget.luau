@@ -102,33 +102,52 @@ local function fetchNewImage()
             return
         end
 
-        local metaJson = noctalia.json.encode(data[1])
-        if metaJson then
-            local escapedJson = metaJson:gsub("'", "'\\''")
-            noctalia.runAsync("echo '" .. escapedJson .. "' > " .. CACHE_DIR .. "/metadata.json")
-        end
-
-        local downloadUrl = url .. "/assets/" .. assetId
-                         .. "/original?apiKey=" .. noctalia.string.urlEncode(apiKey)
-
-        noctalia.runAsync("mkdir -p " .. CACHE_DIR)
-        
-        local uniquePath = CACHE_DIR .. "/wallpaper_" .. assetId .. ".jpg"
-
-        noctalia.download(downloadUrl, uniquePath, function(ok)
-            if ok then
-                local mode = noctalia.getConfig("immich_wallpaper_mode")
-                if not mode or mode == "" then mode = "crop" end
-
-                noctalia.runAsync(string.format([[bash -c '
-                    noctalia msg config-reload
-                    noctalia msg wallpaper-set %s
-                ']], uniquePath, mode, uniquePath))
-                
-                noctalia.runAsync("find " .. CACHE_DIR .. " -name 'wallpaper_*.jpg' ! -name 'wallpaper_" .. assetId .. ".jpg' -delete")
+        noctalia.http({
+            url     = url .. "/assets/" .. assetId,
+            method  = "GET",
+            headers = {
+                "Accept: application/json",
+                "x-api-key: " .. apiKey,
+            },
+        }, function(assetResp)
+            local fullData = data[1]
+            if assetResp.ok then
+                local parsed, _ = noctalia.json.decode(assetResp.body)
+                if parsed and type(parsed) == "table" then
+                    fullData = parsed
+                end
             end
 
-            if noctalia.state and noctalia.state.set then noctalia.state.set("loading", false) else applyLoadingState(false) end
+            local metaJson = noctalia.json.encode(fullData)
+            if metaJson then
+                local escapedJson = metaJson:gsub("'", "'\\''")
+                noctalia.runAsync("echo '" .. escapedJson .. "' > " .. CACHE_DIR .. "/metadata.json")
+            end
+
+            local downloadUrl = url .. "/assets/" .. assetId
+                             .. "/original?apiKey=" .. noctalia.string.urlEncode(apiKey)
+
+            noctalia.runAsync("mkdir -p " .. CACHE_DIR)
+            
+            local uniquePath = CACHE_DIR .. "/wallpaper_" .. assetId .. ".jpg"
+
+            noctalia.download(downloadUrl, uniquePath, function(ok)
+                if ok then
+                    local mode = noctalia.getConfig("immich_wallpaper_mode")
+                    if not mode or mode == "" then mode = "crop" end
+
+                    noctalia.runAsync(string.format([[bash -c '
+                        noctalia msg config-reload
+                        sleep 0.2
+                        noctalia msg wallpaper-set %s
+                        echo "%d" > %s/last_change_time
+                    ']], uniquePath, mode, uniquePath, os.time(), CACHE_DIR))
+                    
+                    noctalia.runAsync("find " .. CACHE_DIR .. " -name 'wallpaper_*.jpg' ! -name 'wallpaper_" .. assetId .. ".jpg' -delete")
+                end
+
+                if noctalia.state and noctalia.state.set then noctalia.state.set("loading", false) else applyLoadingState(false) end
+            end)
         end)
     end)
 end
@@ -177,9 +196,18 @@ function update()
                 f=$(ls %s/wallpaper_*.jpg 2>/dev/null | head -n 1)
                 if [ -n "$f" ]; then
                     noctalia msg config-reload
+                    sleep 0.2
                     noctalia msg wallpaper-set "$f"
                 fi
             ']], cacheDir))
+        end
+    end
+
+    local lastChangeStr = noctalia.readFile(CACHE_DIR .. "/last_change_time")
+    if lastChangeStr and lastChangeStr ~= "" then
+        local t = tonumber(lastChangeStr:match("%d+"))
+        if t and t > lastWallpaperChangeTime then
+            lastWallpaperChangeTime = t
         end
     end
 

@@ -315,51 +315,70 @@ function onChangeImage()
             setLoading(false); render(); return
         end
 
-        currentAssetId = assetId
-        currentMetadata = data[1]
-
-        -- Save metadata to cache safely
-        local metaJson = noctalia.json.encode(data[1])
-        if metaJson then
-            local escapedJson = metaJson:gsub("'", "'\\''")
-            noctalia.runAsync("echo '" .. escapedJson .. "' > " .. CACHE_DIR .. "/metadata.json")
-        end
-
-        -- Step 2: download the original image ─────────────────────────────────
-        -- Use ?apiKey= query param since noctalia.download doesn't support headers
-        local downloadUrl = url .. "/assets/" .. assetId
-                         .. "/original?apiKey=" .. noctalia.string.urlEncode(apiKey)
-
-        -- Create the directory just in case
-        noctalia.runAsync("mkdir -p " .. CACHE_DIR)
-        
-        -- Use a unique filename so Noctalia detects a path change and forces a reload
-        local uniquePath = CACHE_DIR .. "/wallpaper_" .. assetId .. ".jpg"
-
-        noctalia.download(downloadUrl, uniquePath, function(ok)
-            if ok then
-                -- Read the mode from the plugin config
-                local mode = noctalia.getConfig("immich_wallpaper_mode")
-                if not mode or mode == "" then mode = "crop" end
-
-                -- Ensure the global setting matches our plugin preference
-                setWallpaperMode(mode)
-                
-                -- Wait a tiny bit for bash to finish writing the file, then set wallpaper
-                noctalia.runAsync(string.format([[bash -c '
-                    LOG="/tmp/immich-wallpaper.log"
-                    echo "[$(date)] panel.luau fetched new image %s, setting mode %s" >> "$LOG"
-                    noctalia msg config-reload
-                    noctalia msg wallpaper-set %s
-                ']], uniquePath, mode, uniquePath))
-                
-                -- Cleanup old wallpapers to save space
-                noctalia.runAsync("find " .. CACHE_DIR .. " -name 'wallpaper_*.jpg' ! -name 'wallpaper_" .. assetId .. ".jpg' -delete")
-            else
-                noctalia.notifyError("Immich Wallpaper", "Image download failed")
+        noctalia.http({
+            url     = url .. "/assets/" .. assetId,
+            method  = "GET",
+            headers = {
+                "Accept: application/json",
+                "x-api-key: " .. apiKey,
+            },
+        }, function(assetResp)
+            local fullData = data[1]
+            if assetResp.ok then
+                local parsed, _ = noctalia.json.decode(assetResp.body)
+                if parsed and type(parsed) == "table" then
+                    fullData = parsed
+                end
             end
 
-            setLoading(false); render()
+            currentAssetId = assetId
+            currentMetadata = fullData
+
+            -- Save metadata to cache safely
+            local metaJson = noctalia.json.encode(fullData)
+            if metaJson then
+                local escapedJson = metaJson:gsub("'", "'\\''")
+                noctalia.runAsync("echo '" .. escapedJson .. "' > " .. CACHE_DIR .. "/metadata.json")
+            end
+
+            -- Step 2: download the original image ─────────────────────────────────
+            -- Use ?apiKey= query param since noctalia.download doesn't support headers
+            local downloadUrl = url .. "/assets/" .. assetId
+                             .. "/original?apiKey=" .. noctalia.string.urlEncode(apiKey)
+
+            -- Create the directory just in case
+            noctalia.runAsync("mkdir -p " .. CACHE_DIR)
+            
+            -- Use a unique filename so Noctalia detects a path change and forces a reload
+            local uniquePath = CACHE_DIR .. "/wallpaper_" .. assetId .. ".jpg"
+
+            noctalia.download(downloadUrl, uniquePath, function(ok)
+                if ok then
+                    -- Read the mode from the plugin config
+                    local mode = noctalia.getConfig("immich_wallpaper_mode")
+                    if not mode or mode == "" then mode = "crop" end
+
+                    -- Ensure the global setting matches our plugin preference
+                    setWallpaperMode(mode)
+                    
+                    -- Wait a tiny bit for bash to finish writing the file, then set wallpaper
+                    noctalia.runAsync(string.format([[bash -c '
+                        LOG="/tmp/immich-wallpaper.log"
+                        echo "[$(date)] panel.luau fetched new image %s, setting mode %s" >> "$LOG"
+                        noctalia msg config-reload
+                        sleep 0.2
+                        noctalia msg wallpaper-set %s
+                        echo "%d" > %s/last_change_time
+                    ']], uniquePath, mode, uniquePath, os.time(), CACHE_DIR))
+                    
+                    -- Cleanup old wallpapers to save space
+                    noctalia.runAsync("find " .. CACHE_DIR .. " -name 'wallpaper_*.jpg' ! -name 'wallpaper_" .. assetId .. ".jpg' -delete")
+                else
+                    noctalia.notifyError("Immich Wallpaper", "Image download failed")
+                end
+
+                setLoading(false); render()
+            end)
         end)
     end)
 end
