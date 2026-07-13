@@ -6,6 +6,7 @@ local PANEL_ID = "silverluke/immich-wallpaper:menu"
 
 local lastWallpaperMode = nil
 local lastWallpaperChangeTime = 0
+local hasHandledStartup = false
 
 -- ── Config resolution ────────────────────────────────────────────────────────
 local function resolveConfig()
@@ -215,7 +216,8 @@ function update()
     local trigger = noctalia.getConfig("immich_rotation_trigger") or "manual"
 
     if trigger == "startup" then
-        if lastWallpaperChangeTime == 0 then
+        if not hasHandledStartup then
+            hasHandledStartup = true
             lastWallpaperChangeTime = os.time()
             if not isPaused() then
                 fetchNewImage()
