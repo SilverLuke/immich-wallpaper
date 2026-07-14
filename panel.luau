@@ -23,7 +23,7 @@ local function resolveConfig()
         local content = noctalia.readFile(cfgFile)
         if content then
             for line in content:gmatch("[^\r\n]+") do
-                local k, v = line:match("^([%w_]+)=['\"]?([^'\"]*)['\"]?$")
+                local k, v = line:match("^%s*([%w_]+)%s*=%s*['\"]?([^'\"]*)['\"]?%s*$")
                 if k == "IMMICH_URL"     and url == "" then url = v or "" end
                 if k == "IMMICH_API_KEY" and key == "" then key = v or "" end
             end
@@ -32,11 +32,11 @@ local function resolveConfig()
 
     if url == "" then
         local s = noctalia.readFile("/run/secrets/immich-url")
-        if s then url = s:gsub("%s+$", "") end
+        if s then url = s:match("^%s*(.-)%s*$") or "" end
     end
     if key == "" then
         local s = noctalia.readFile("/run/secrets/immich-api-key")
-        if s then key = s:gsub("%s+$", "") end
+        if s then key = s:match("^%s*(.-)%s*$") or "" end
     end
 
     -- Normalise: strip trailing slash, ensure /api suffix
@@ -49,6 +49,7 @@ end
 -- ── Helpers ───────────────────────────────────────────────────────────────────
 
 local CACHE_DIR = noctalia.expandPath("~/.cache/immich-wallpaper")
+noctalia.runAsync("mkdir -p " .. CACHE_DIR)
 
 local function isPaused()
     local stateFile = CACHE_DIR .. "/pause_state"
@@ -337,8 +338,7 @@ function onChangeImage()
             -- Save metadata to cache safely
             local metaJson = noctalia.json.encode(fullData)
             if metaJson then
-                local escapedJson = metaJson:gsub("'", "'\\''")
-                noctalia.runAsync("echo '" .. escapedJson .. "' > " .. CACHE_DIR .. "/metadata.json")
+                noctalia.writeFile(CACHE_DIR .. "/metadata.json", metaJson)
             end
 
             -- Step 2: download the original image ─────────────────────────────────

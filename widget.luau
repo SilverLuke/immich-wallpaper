@@ -21,7 +21,7 @@ local function resolveConfig()
         local content = noctalia.readFile(cfgFile)
         if content then
             for line in content:gmatch("[^\r\n]+") do
-                local k, v = line:match("^([%w_]+)=['\"]?([^'\"]*)['\"]?$")
+                local k, v = line:match("^%s*([%w_]+)%s*=%s*['\"]?([^'\"]*)['\"]?%s*$")
                 if k == "IMMICH_URL"     and url == "" then url = v or "" end
                 if k == "IMMICH_API_KEY" and key == "" then key = v or "" end
             end
@@ -30,11 +30,11 @@ local function resolveConfig()
 
     if url == "" then
         local s = noctalia.readFile("/run/secrets/immich-url")
-        if s then url = s:gsub("%s+$", "") end
+        if s then url = s:match("^%s*(.-)%s*$") or "" end
     end
     if key == "" then
         local s = noctalia.readFile("/run/secrets/immich-api-key")
-        if s then key = s:gsub("%s+$", "") end
+        if s then key = s:match("^%s*(.-)%s*$") or "" end
     end
 
     url = url:gsub("/$", "")
@@ -44,6 +44,7 @@ local function resolveConfig()
 end
 
 local CACHE_DIR = noctalia.expandPath("~/.cache/immich-wallpaper")
+noctalia.runAsync("mkdir -p " .. CACHE_DIR)
 
 local function isPaused()
     local stateFile = CACHE_DIR .. "/pause_state"
@@ -121,8 +122,7 @@ local function fetchNewImage()
 
             local metaJson = noctalia.json.encode(fullData)
             if metaJson then
-                local escapedJson = metaJson:gsub("'", "'\\''")
-                noctalia.runAsync("echo '" .. escapedJson .. "' > " .. CACHE_DIR .. "/metadata.json")
+                noctalia.writeFile(CACHE_DIR .. "/metadata.json", metaJson)
             end
 
             local downloadUrl = url .. "/assets/" .. assetId
@@ -142,7 +142,7 @@ local function fetchNewImage()
                         sleep 0.2
                         noctalia msg wallpaper-set %s
                         echo "%d" > %s/last_change_time
-                    ']], uniquePath, mode, uniquePath, os.time(), CACHE_DIR))
+                    ']], uniquePath, os.time(), CACHE_DIR))
                     
                     noctalia.runAsync("find " .. CACHE_DIR .. " -name 'wallpaper_*.jpg' ! -name 'wallpaper_" .. assetId .. ".jpg' -delete")
                 end
@@ -153,9 +153,29 @@ local function fetchNewImage()
     end)
 end
 
+local isFirstRun = true
+
 -- ── Initialise ───────────────────────────────────────────────────────────────
 function update()
     noctalia.setUpdateInterval(2000)   -- Poll every 2 seconds for settings change
+    
+    if isFirstRun then
+        isFirstRun = false
+        local pidStr = noctalia.readFile(CACHE_DIR .. "/unlock_listener.pid")
+        if pidStr and pidStr ~= "" then
+            local pid = tonumber(pidStr:match("%d+"))
+            if pid then
+                noctalia.runAsync(string.format([[bash -c '
+                    PID="%d"
+                    if ! kill -0 "$PID" 2>/dev/null; then
+                        rm -f %s/unlock_listener.pid
+                    fi
+                ']], pid, CACHE_DIR))
+            else
+                noctalia.runAsync("rm -f " .. CACHE_DIR .. "/unlock_listener.pid")
+            end
+        end
+    end
     
     if loading then
         barWidget.setGlyph("loader-2")
@@ -267,7 +287,7 @@ function update()
     else
         local pidStr = noctalia.readFile(CACHE_DIR .. "/unlock_listener.pid")
         if pidStr and pidStr ~= "" then
-            noctalia.runAsync("kill " .. pidStr .. " 2>/dev/null; rm -f " .. CACHE_DIR .. "/unlock_listener.pid")
+            noctalia.runAsync("pkill -P " .. pidStr .. " 2>/dev/null; kill " .. pidStr .. " 2>/dev/null; rm -f " .. CACHE_DIR .. "/unlock_listener.pid")
         end
     end
 end
